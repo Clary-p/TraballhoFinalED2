@@ -1,6 +1,11 @@
 //não deu pra deixar tão certinho
 //igual a etapa 1 dessa vez professor, desculpa :(
 //ainda tem estouros, posso não conseguir resolver em tempo, mas diminuiu
+//IMPORTANTE: parte dos caminhos é calculada uma única vez, durante a preparação, e outra parte é recalculada a cada turno.
+//Caminhos de retorno aos hospitais são calulados de uma vez só (bloqueios não mudam de lugar então depois que a ambulância pegou o chamado
+//não existe preocupação de ter que recalcular o caminho).
+//a ambulância calcula o caminho a cada turno, já que ela muda de posição e um chamado que estava disponível em um turno pode expirar
+//ou ser pego no próximo, e tmb a busca para quando encontra todos os destinos candidatos alcançáveis.
 package main
 
 import (
