@@ -1,3 +1,6 @@
+//não deu pra deixar tão certinho
+//igual a etapa 1 dessa vez professor, desculpa :(
+//ainda tem estouros, posso não conseguir resolver em tempo, mas diminuiu
 package main
 
 import (
@@ -54,6 +57,9 @@ var (
 
 	largura, altura int
 	expCabecas      []int
+	//- mudança etapa 2
+	mapa            *Mapa     //- etapa 2: mapa com bloqueios
+	buscador        *Buscador //- etapa 2: estruturas reutilizadas para BFS
 )
 
 // --- ARMAZENAMENTO DE CHAMADOS ---
@@ -316,12 +322,17 @@ func abs(v int) int {
 	return v
 }
 
+//- mudanças etapa 2: função antiga comentada pra não perder:p
+// Busca em largura q considera bloqueios.
+/*
 func distancia(x1, y1, x2, y2 int) int {
 	return abs(x1-x2) + abs(y1-y2)
 }
+*/
 
 // direcao devolve o movimento que aproxima (x, y) de (alvoX, alvoY),
 // andando primeiro na horizontal.
+/* 
 func direcao(x, y, alvoX, alvoY int) string {
 	switch {
 	case x < alvoX:
@@ -335,13 +346,251 @@ func direcao(x, y, alvoX, alvoY int) string {
 	}
 	return "P"
 }
+*/
 
-// lerInicio lê a mensagem de início. Este bot só usa os hospitais; os
-// bloqueios são lidos e descartados.
+// -- REPRESENTAÇÃO DO MAPA E CAMINHOS --
+// Cada célula corresponde a uma posição da cidade; bloqueios incluem as bordas.
+type Mapa struct {
+	largura, altura int
+	bloqueado       []bool
+}
+
+func NovoMapa(largura, altura int) *Mapa {
+	return &Mapa{largura: largura, altura: altura, bloqueado: make([]bool, largura*altura)}
+}
+
+func (m *Mapa) indice(x, y int) int { return y*m.largura + x }
+
+func (m *Mapa) Bloquear(x1, y1, x2, y2 int) {
+	if x1 > x2 {
+		x1, x2 = x2, x1
+	}
+	if y1 > y2 {
+		y1, y2 = y2, y1
+	}
+	if x1 < 0 {
+		x1 = 0
+	}
+	if y1 < 0 {
+		y1 = 0
+	}
+	if x2 >= m.largura {
+		x2 = m.largura - 1
+	}
+	if y2 >= m.altura {
+		y2 = m.altura - 1
+	}
+	for y := y1; y <= y2; y++ {
+		inicio := y*m.largura + x1
+		for x := x1; x <= x2; x++ {
+			m.bloqueado[inicio+x-x1] = true
+		}
+	}
+}
+
+// - O buscador reaproveita fila e vetores entre buscas, evitando alocações por ambulância.
+type Buscador struct {
+	visita       []uint32
+	alvo         []uint32
+	dist         []int32
+	primeiro     []byte
+	fila         []int32
+	geracao      uint32
+	distHospital []int32
+	dirHospital  []byte
+}
+
+func NovoBuscador(m *Mapa) *Buscador {
+	n := m.largura * m.altura
+	return &Buscador{visita: make([]uint32, n), alvo: make([]uint32, n), dist: make([]int32, n), primeiro: make([]byte, n), fila: make([]int32, 0, n), distHospital: make([]int32, n), dirHospital: make([]byte, n)}
+}
+
+func (b *Buscador) novaGeracao() uint32 {
+	b.geracao++
+	if b.geracao == 0 {
+		clear(b.visita)
+		clear(b.alvo)
+		b.geracao = 1
+	}
+	return b.geracao
+}
+
+func oposta(d byte) byte {
+	switch d {
+	case 'L':
+		return 'O'
+	case 'O':
+		return 'L'
+	case 'S':
+		return 'N'
+	case 'N':
+		return 'S'
+	}
+	return 'P'
+}
+
+// - Pré-processa busca,cada célula aponta para o hospital livre mais próximo.
+func (b *Buscador) prepararHospitais(m *Mapa, hs []Hospital) {
+	const infinito int32 = 1 << 30
+	for i := range b.distHospital {
+		b.distHospital[i] = infinito
+		b.dirHospital[i] = 'P'
+	}
+	b.fila = b.fila[:0]
+	for _, h := range hs {
+		x, y := int(h.X), int(h.Y)
+		if x < 0 || y < 0 || x >= m.largura || y >= m.altura {
+			continue
+		}
+		i := m.indice(x, y)
+		if m.bloqueado[i] || b.distHospital[i] == 0 {
+			continue
+		}
+		b.distHospital[i] = 0
+		b.fila = append(b.fila, int32(i))
+	}
+	for ini := 0; ini < len(b.fila); ini++ {
+		i := int(b.fila[ini])
+		x, y := i%m.largura, i/m.largura
+		// A direção armazenada no vizinho aponta de volta para a célula atual.
+		if x+1 < m.largura {
+			b.visitarHospital(m, i, x+1, y, 'L')
+		}
+		if x > 0 {
+			b.visitarHospital(m, i, x-1, y, 'O')
+		}
+		if y+1 < m.altura {
+			b.visitarHospital(m, i, x, y+1, 'S')
+		}
+		if y > 0 {
+			b.visitarHospital(m, i, x, y-1, 'N')
+		}
+	}
+}
+
+func (b *Buscador) visitarHospital(m *Mapa, atual, x, y int, movimento byte) {
+	i := m.indice(x, y)
+	if m.bloqueado[i] || b.distHospital[i] != 1<<30 {
+		return
+	}
+	b.distHospital[i] = b.distHospital[atual] + 1
+	b.dirHospital[i] = oposta(movimento)
+	b.fila = append(b.fila, int32(i))
+}
+
+func (b *Buscador) movimentoAteHospital(m *Mapa, x, y int) string {
+	if x < 0 || y < 0 || x >= m.largura || y >= m.altura {
+		return "P"
+	}
+	d := b.dirHospital[m.indice(x, y)]
+	if d == 0 {
+		return "P"
+	}
+	return string(d)
+}
+
+// - Busca a menor distância da ambulância até os chamados candidatos e para assim que
+// - todos os destinos alcançáveis forem encontrados. Retorna distâncias reais na grade.
+func (b *Buscador) buscarCandidatos(m *Mapa, x, y int, candidatos []int, pool *PoolChamados) uint32 {
+	g := b.novaGeracao()
+	b.fila = b.fila[:0]
+	if x < 0 || y < 0 || x >= m.largura || y >= m.altura {
+		return g
+	}
+	origem := m.indice(x, y)
+	if m.bloqueado[origem] {
+		return g
+	}
+	pendentes := 0
+	for _, ci := range candidatos {
+		c := &pool.chamados[ci]
+		if !c.Ativo {
+			continue
+		}
+		tx, ty := int(c.X), int(c.Y)
+		if tx < 0 || ty < 0 || tx >= m.largura || ty >= m.altura {
+			continue
+		}
+		ti := m.indice(tx, ty)
+		if b.alvo[ti] != g {
+			b.alvo[ti] = g
+			pendentes++
+		}
+	}
+	b.visita[origem] = g
+	b.dist[origem] = 0
+	b.primeiro[origem] = 'P'
+	b.fila = append(b.fila, int32(origem))
+	if b.alvo[origem] == g {
+		pendentes--
+	}
+	for ini := 0; ini < len(b.fila) && pendentes > 0; ini++ {
+		i := int(b.fila[ini])
+		x0, y0 := i%m.largura, i/m.largura
+		// A ordem é fixa para manter resultado determinístico.
+		if x0+1 < m.largura {
+			b.visitar(m, i, x0+1, y0, 'L', g, &pendentes)
+		}
+		if x0 > 0 {
+			b.visitar(m, i, x0-1, y0, 'O', g, &pendentes)
+		}
+		if y0+1 < m.altura {
+			b.visitar(m, i, x0, y0+1, 'S', g, &pendentes)
+		}
+		if y0 > 0 {
+			b.visitar(m, i, x0, y0-1, 'N', g, &pendentes)
+		}
+	}
+	return g
+}
+
+func (b *Buscador) visitar(m *Mapa, atual, x, y int, mov byte, g uint32, pendentes *int) {
+	i := m.indice(x, y)
+	if m.bloqueado[i] || b.visita[i] == g {
+		return
+	}
+	b.visita[i] = g
+	b.dist[i] = b.dist[atual] + 1
+	if atual == -1 {
+		b.primeiro[i] = mov
+	} else if b.dist[atual] == 0 {
+		b.primeiro[i] = mov
+	} else {
+		b.primeiro[i] = b.primeiro[atual]
+	}
+	b.fila = append(b.fila, int32(i))
+	if b.alvo[i] == g {
+		*pendentes--
+	}
+}
+
+func (b *Buscador) distanciaAte(m *Mapa, x, y int, g uint32) int {
+	if x < 0 || y < 0 || x >= m.largura || y >= m.altura {
+		return -1
+	}
+	i := m.indice(x, y)
+	if b.visita[i] != g {
+		return -1
+	}
+	return int(b.dist[i])
+}
+func (b *Buscador) primeiroMovimento(m *Mapa, x, y int, g uint32) string {
+	if x < 0 || y < 0 || x >= m.largura || y >= m.altura {
+		return "P"
+	}
+	i := m.indice(x, y)
+	if b.visita[i] != g {
+		return "P"
+	}
+	return string(b.primeiro[i])
+}
+
+// lerInicio lê hospitais e bloqueios informados no início.
 func lerInicio() {
-	c := lerCampos() // INICIO largura altura turnos limite_turno limite_preparo equipe num_equipes
+	c := lerCampos()
 	largura = inteiro(c[1])
 	altura = inteiro(c[2])
+	mapa = NovoMapa(largura, altura) //- etapa 2: cria o mapa de células
 	h := inteiro(lerCampos()[1])
 	for i := 0; i < h; i++ {
 		c := lerCampos()
@@ -349,13 +598,16 @@ func lerInicio() {
 	}
 	k := inteiro(lerCampos()[1])
 	for i := 0; i < k; i++ {
-		lerCampos() // id x y
-	}
+		lerCampos()
+	} // ambulâncias iniciais
 	b := inteiro(lerCampos()[1])
 	for i := 0; i < b; i++ {
-		lerCampos() // x1 y1 x2 y2
+		c := lerCampos()
+		mapa.Bloquear(inteiro(c[0]), inteiro(c[1]), inteiro(c[2]), inteiro(c[3])) //- etapa 2: registra retângulo bloqueado, inclusive bordas
 	}
-	lerCampos() // FIM
+	lerCampos()                                 
+	buscador = NovoBuscador(mapa)               
+	buscador.prepararHospitais(mapa, hospitais) //- etapa 2: rotas de retorno pré-calculadas
 }
 
 func removerIndice(indice int) {
@@ -389,112 +641,67 @@ func removerExpirados(turno int) {
 
 func jogarTurno(turno int, ambulancias []Ambulancia) {
 	type Par struct {
-		ambIndice     int
-		chamadoIndice int
-		prioridade    float64
-		distancia     int
+		ambIndice, chamadoIndice int
+		prioridade               float64
+		distancia                int
+		movimento                string //- etapa 2: primeiro passo do menor caminho
 	}
-
-	// Controla usando slices, sem o mapa q o professo proibiu
 	movimentos := make([]string, len(ambulancias))
 	usadosAmbulancias := make([]bool, len(ambulancias))
 	usadosChamados := make([]bool, pool.proxIndice)
-
-	pares := make([]Par, 0)
+	pares := make([]Par, 0, len(ambulancias)*8)
 	candidatos := make([]int, 0, 100)
 
-	// Gera as combinações entre ambulâncias livres e chamados ativos.
+	//- etapa 2: cada ambulância livre faz busca em largura na grade e usa distância de caminho,
+	//- em vez da distância Manhattan da etapa 1  q ignora ruas bloqueadas.
 	for ai, a := range ambulancias {
 		if !a.Livre {
 			continue
 		}
-
 		candidatos = grade.Proximos(pool, int(a.X), int(a.Y), 8, candidatos[:0])
-
+		g := buscador.buscarCandidatos(mapa, int(a.X), int(a.Y), candidatos, pool)
 		for _, ci := range candidatos {
 			c := &pool.chamados[ci]
-
-			dist := distancia(int(a.X), int(a.Y), int(c.X), int(c.Y))
-			if !c.Ativo || int(c.Prazo) < turno+dist {
+			if !c.Ativo {
 				continue
 			}
-
+			dist := buscador.distanciaAte(mapa, int(c.X), int(c.Y), g)
+			if dist < 0 || int(c.Prazo) < turno+dist {
+				continue
+			}
+			mov := buscador.primeiroMovimento(mapa, int(c.X), int(c.Y), g)
 			prioridade := float64(c.Valor) / float64(dist+1)
-
-			pares = append(pares, Par{
-				ambIndice:     ai,
-				chamadoIndice: ci,
-				prioridade:    prioridade,
-				distancia:     dist,
-			})
+			pares = append(pares, Par{ambIndice: ai, chamadoIndice: ci, prioridade: prioridade, distancia: dist, movimento: mov})
 		}
 	}
 
-	// Ordena pela maior prioridade.
-	// Em caso de empate, prefere o chamado mais próximo.
 	sort.Slice(pares, func(i, j int) bool {
 		if pares[i].prioridade == pares[j].prioridade {
 			return pares[i].distancia < pares[j].distancia
 		}
-
 		return pares[i].prioridade > pares[j].prioridade
 	})
-	//questão que estava faltando, a saber quais ambulâncias estão ocupadas e tals.
-	// Distribui os chamados sem repetir ambulâncias ou chamados.
 	for _, p := range pares {
-		if usadosAmbulancias[p.ambIndice] ||
-			usadosChamados[p.chamadoIndice] {
+		if usadosAmbulancias[p.ambIndice] || usadosChamados[p.chamadoIndice] {
 			continue
 		}
-
-		a := ambulancias[p.ambIndice]
-		c := pool.chamados[p.chamadoIndice]
-
-		movimentos[p.ambIndice] = direcao(
-			int(a.X), int(a.Y),
-			int(c.X), int(c.Y),
-		)
-
+		movimentos[p.ambIndice] = p.movimento //- etapa 2: movimento do caminho BFS
 		usadosAmbulancias[p.ambIndice] = true
 		usadosChamados[p.chamadoIndice] = true
 	}
 
-	// Ambulâncias ocupadas vão para o hospital mais próximo.
+	//- ambulâncias ocupadas seguem a direção PRÉ-CALCULADA ao hospital livre mais próximo.
 	for ai, a := range ambulancias {
 		if !a.Livre {
-			if len(hospitais) == 0 {
-				movimentos[ai] = "P"
-				continue
-			}
-
-			melhor := 0
-
-			for i, h := range hospitais {
-				if distancia(int(a.X), int(a.Y), int(h.X), int(h.Y)) <
-					distancia(int(a.X), int(a.Y), int(hospitais[melhor].X), int(hospitais[melhor].Y)) {
-					melhor = i
-				}
-			}
-
-			h := hospitais[melhor]
-
-			movimentos[ai] = direcao(
-				int(a.X), int(a.Y),
-				int(h.X), int(h.Y),
-			)
+			movimentos[ai] = buscador.movimentoAteHospital(mapa, int(a.X), int(a.Y))
 		}
-
-		// Se não encontrou chamado para uma ambulância livre, ela espera.
 		if movimentos[ai] == "" {
 			movimentos[ai] = "P"
 		}
 	}
-
-	// Envia os movimentos na ordem original das ambulâncias.
 	for ai, a := range ambulancias {
 		fmt.Fprintln(escritor, a.ID, movimentos[ai])
 	}
-
 	fmt.Fprintln(escritor, "FIM")
 	escritor.Flush()
 }
